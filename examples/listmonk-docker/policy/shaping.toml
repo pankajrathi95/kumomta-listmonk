@@ -1,0 +1,5 @@
+["listmonk.log_hook"]
+mx_rollup = false
+connection_limit = 20
+max_deliveries_per_connection = 10000
+max_connection_rate = "100/s"

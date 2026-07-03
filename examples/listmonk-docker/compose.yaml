@@ -1,0 +1,119 @@
+# listmonk + KumoMTA demo stack
+# Usage: docker compose up -d
+# UI:    http://localhost:9000  (admin / adminpass)
+# Kumo:  SMTP localhost:2525 , HTTP localhost:8000
+
+name: kumo-listmonk
+
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: listmonk-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: listmonk
+      POSTGRES_PASSWORD: listmonk
+      POSTGRES_DB: listmonk
+    volumes:
+      - listmonk-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U listmonk -d listmonk"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  listmonk:
+    image: listmonk/listmonk:latest
+    container_name: listmonk
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "9000:9000"
+    environment:
+      LISTMONK_app__address: "0.0.0.0:9000"
+      LISTMONK_db__host: db
+      LISTMONK_db__port: 5432
+      LISTMONK_db__user: listmonk
+      LISTMONK_db__password: listmonk
+      LISTMONK_db__database: listmonk
+      LISTMONK_db__ssl_mode: disable
+      LISTMONK_ADMIN_USER: admin
+      LISTMONK_ADMIN_PASSWORD: adminpass
+      # Creates an API user on first install; token is printed to stderr as
+      # LISTMONK_ADMIN_API_TOKEN=... and also written to /listmonk/api_token.txt by our command
+      LISTMONK_ADMIN_API_USER: kumo
+      TZ: UTC
+    # Install only when DB has no users; never wipe on restart.
+    # Capture API token for the demo shared volume.
+    command:
+      - sh
+      - -c
+      - |
+        set -e
+        mkdir -p /shared-token
+        # Probe DB: if users table empty/missing, run install once
+        NEED_INSTALL=1
+        if ./listmonk --config="" --upgrade --yes 2>/tmp/upgrade.log; then
+          NEED_INSTALL=0
+        fi
+        # Note: $$ escapes for docker-compose variable interpolation
+        if [ "$$NEED_INSTALL" = "1" ] || ! grep -q . /shared-token/api_token.txt 2>/dev/null; then
+          ./listmonk --install --yes --config="" 2>/tmp/install.log || true
+          grep -o 'LISTMONK_ADMIN_API_TOKEN="[^"]*"' /tmp/install.log | head -1 | cut -d= -f2 | tr -d '"' > /shared-token/api_token.txt || true
+          if [ ! -s /shared-token/api_token.txt ]; then
+            grep -oE 'LISTMONK_ADMIN_API_TOKEN=[^[:space:]]+' /tmp/install.log | head -1 | cut -d= -f2 | tr -d '"' > /shared-token/api_token.txt || true
+          fi
+          echo "API token file:"; cat /shared-token/api_token.txt || true
+          cat /tmp/install.log || true
+        fi
+        exec ./listmonk --config=""
+    volumes:
+      - listmonk-token:/shared-token
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:9000/ || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 10s
+
+  sink:
+    image: ghcr.io/kumocorp/kumomta:main
+    container_name: listmonk-sink
+    hostname: sink
+    restart: unless-stopped
+    volumes:
+      - ./policy/sink.lua:/opt/kumomta/etc/policy/init.lua:ro
+    # no host ports required; kumod reaches it as "sink:25"
+
+  kumod:
+    image: ghcr.io/kumocorp/kumomta:main
+    container_name: listmonk-kumod
+    hostname: kumod
+    restart: unless-stopped
+    depends_on:
+      listmonk:
+        condition: service_healthy
+      sink:
+        condition: service_started
+    environment:
+      LISTMONK_URL: http://listmonk:9000
+      LISTMONK_API_USER: kumo
+      # Prefer .env / host env after install prints LISTMONK_ADMIN_API_TOKEN;
+      # otherwise init.lua reads /listmonk-token/api_token.txt
+      LISTMONK_API_TOKEN: ${LISTMONK_API_TOKEN:-placeholder}
+    ports:
+      - "2525:2525"
+      - "8000:8000"
+    volumes:
+      - ./policy/init.lua:/opt/kumomta/etc/policy/init.lua:ro
+      - ./policy/shaping.toml:/opt/kumomta/etc/policy/shaping.toml:ro
+      # Mount local helper (not yet in published image)
+      - ../../assets/policy-extras/listmonk.lua:/opt/kumomta/share/policy-extras/listmonk.lua:ro
+      # Shared token file written by listmonk install
+      - listmonk-token:/listmonk-token:ro
+
+volumes:
+  listmonk-data:
+  listmonk-token:

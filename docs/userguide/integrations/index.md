@@ -24,6 +24,7 @@ kanban
   Campaign Management
     [Ongage]@{ticket: ongage}
     [Mautic Marketing Automation]@{ticket: mautic}
+    [listmonk]@{ticket: listmonk}
     [EmailElement]@{ticket: emailelement}
   [Reporting UIs]
     [Postmastery Console]@{ticket: postmastery}
