@@ -1,0 +1,68 @@
+name: Deploy to Azure
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'deploy/**'
+      - 'assets/policy-extras/listmonk.lua'
+      - '.github/workflows/deploy-azure.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-azure-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Build & deploy kumo-send
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup SSH key
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          if [ -z "$DEPLOY_SSH_KEY" ]; then
+            echo "Missing secret DEPLOY_SSH_KEY (private key for VM SSH)" >&2
+            exit 1
+          fi
+          mkdir -p ~/.ssh
+          echo "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -H "${{ secrets.DEPLOY_HOST }}" >> ~/.ssh/known_hosts 2>/dev/null || true
+
+      - name: Install rsync
+        run: sudo apt-get update && sudo apt-get install -y rsync
+
+      - name: Deploy to VM
+        env:
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          USER: ${{ secrets.DEPLOY_USER }}
+          SSH_KEY: ${{ runner.temp }}/../.ssh/deploy_key
+        run: |
+          export SSH_KEY="$HOME/.ssh/deploy_key"
+          export HOST="${{ secrets.DEPLOY_HOST }}"
+          export USER="${{ secrets.DEPLOY_USER || 'kumoadmin' }}"
+          export REMOTE_DIR="${{ secrets.DEPLOY_PATH || '/opt/kumo-send' }}"
+          bash deploy/scripts/deploy-remote.sh
+
+      - name: Health check
+        env:
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          DOMAIN: ${{ secrets.DEPLOY_DOMAIN }}
+        run: |
+          set -e
+          TARGET="${DOMAIN:-$HOST}"
+          for i in $(seq 1 30); do
+            if curl -fsS "http://${HOST}/healthz" || curl -fsSk "https://${TARGET}/healthz"; then
+              echo "Healthy"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "Health check failed" >&2
+          exit 1

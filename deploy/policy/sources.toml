@@ -1,0 +1,11 @@
+# Single public IP egress. Azure binds the public IP as the primary NIC address
+# when no source_address is set; EHLO must match the PTR you configure on the IP.
+
+[source."azure-ip"]
+# Optional: pin source address if the VM has multiple IPs
+# source_address = "x.x.x.x"
+ehlo_domain = "mail.localhost"
+
+[pool.default]
+[pool.default."azure-ip"]
+weight = 100

@@ -1,0 +1,7 @@
+.env
+.azure-state.env
+policy/dkim/*.key
+policy/dkim/*.pub
+**/.env
+*.bak
+deploy/.credentials.txt

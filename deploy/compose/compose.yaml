@@ -1,0 +1,174 @@
+# Production stack: KumoMTA + listmonk + Resend-like API + Caddy
+# Usage on the Azure VM:
+#   cd /opt/kumo-send && docker compose -f compose/compose.yaml --env-file .env up -d
+
+name: kumo-send
+
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: listmonk-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-listmonk}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-listmonk}
+    volumes:
+      - listmonk-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    networks: [internal]
+
+  listmonk:
+    image: listmonk/listmonk:latest
+    container_name: listmonk
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      LISTMONK_app__address: "0.0.0.0:9000"
+      # Public URL users open in the browser (required for correct redirects/assets)
+      LISTMONK_app__root_url: ${LISTMONK_ROOT_URL:-http://127.0.0.1:9000}
+      LISTMONK_app__logo_url: ${LISTMONK_ROOT_URL:-http://127.0.0.1:9000}/public/static/logo.svg
+      LISTMONK_db__host: db
+      LISTMONK_db__port: 5432
+      LISTMONK_db__user: ${POSTGRES_USER:-listmonk}
+      LISTMONK_db__password: ${POSTGRES_PASSWORD}
+      LISTMONK_db__database: ${POSTGRES_DB:-listmonk}
+      LISTMONK_db__ssl_mode: disable
+      LISTMONK_ADMIN_USER: ${LISTMONK_ADMIN_USER:-admin}
+      LISTMONK_ADMIN_PASSWORD: ${LISTMONK_ADMIN_PASSWORD:?set LISTMONK_ADMIN_PASSWORD}
+      LISTMONK_ADMIN_API_USER: ${LISTMONK_API_USER:-kumo}
+      TZ: UTC
+    command:
+      - sh
+      - -c
+      - |
+        set -e
+        mkdir -p /shared-token
+        NEED_INSTALL=1
+        if ./listmonk --config="" --upgrade --yes 2>/tmp/upgrade.log; then
+          NEED_INSTALL=0
+        fi
+        if [ "$$NEED_INSTALL" = "1" ] || ! grep -q . /shared-token/api_token.txt 2>/dev/null; then
+          ./listmonk --install --yes --config="" 2>/tmp/install.log || true
+          grep -o 'LISTMONK_ADMIN_API_TOKEN="[^"]*"' /tmp/install.log | head -1 | cut -d= -f2 | tr -d '"' > /shared-token/api_token.txt || true
+          if [ ! -s /shared-token/api_token.txt ]; then
+            grep -oE 'LISTMONK_ADMIN_API_TOKEN=[^[:space:]]+' /tmp/install.log | head -1 | cut -d= -f2 | tr -d '"' > /shared-token/api_token.txt || true
+          fi
+        fi
+        exec ./listmonk --config=""
+    ports:
+      # Direct listmonk UI (also available via Caddy on :80)
+      - "9000:9000"
+    volumes:
+      - listmonk-token:/shared-token
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:9000/ || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 15s
+    networks: [internal]
+
+  kumod:
+    image: ${KUMO_IMAGE:-ghcr.io/kumocorp/kumomta:main}
+    container_name: kumod
+    hostname: ${KUMO_HELO_HOSTNAME:-mail.example.com}
+    restart: unless-stopped
+    depends_on:
+      listmonk:
+        condition: service_healthy
+    environment:
+      LISTMONK_URL: http://listmonk:9000
+      LISTMONK_API_USER: ${LISTMONK_API_USER:-kumo}
+      LISTMONK_API_TOKEN: ${LISTMONK_API_TOKEN:-placeholder}
+      LISTMONK_BOUNCE_SOURCE: ${LISTMONK_BOUNCE_SOURCE:-kumomta}
+      KUMO_HELO_HOSTNAME: ${KUMO_HELO_HOSTNAME:-mail.example.com}
+      KUMO_PUBLIC_IP: ${PUBLIC_IP:-}
+      HOSTNAME: ${KUMO_HELO_HOSTNAME:-mail.example.com}
+    # Outbound SMTP uses host networking path via published nothing for 25
+    # Kumo originates connections from the container; Azure SNAT uses the public IP.
+    ports:
+      # Optional: receive SMTP (not required for API-only send)
+      - "25:2525"
+    volumes:
+      - ../policy/init.lua:/opt/kumomta/etc/policy/init.lua:ro
+      - ../policy/shaping.toml:/opt/kumomta/etc/policy/shaping.toml:ro
+      - ../policy/sources.toml:/opt/kumomta/etc/policy/sources.toml:ro
+      - ../policy/queues.toml:/opt/kumomta/etc/policy/queues.toml:ro
+      - ../policy/listener_domains.toml:/opt/kumomta/etc/policy/listener_domains.toml:ro
+      - ../policy/dkim_data.toml:/opt/kumomta/etc/policy/dkim_data.toml:ro
+      - ../policy/dkim:/opt/kumomta/etc/dkim:ro
+      - ../assets/policy-extras/listmonk.lua:/opt/kumomta/share/policy-extras/listmonk.lua:ro
+      - listmonk-token:/listmonk-token:ro
+      - kumo-spool:/var/spool/kumomta
+      - kumo-logs:/var/log/kumomta
+    networks: [internal]
+
+  api:
+    build:
+      context: ../api
+      dockerfile: Dockerfile
+    image: ${API_IMAGE:-kumo-send-api:local}
+    container_name: kumo-send-api
+    restart: unless-stopped
+    depends_on:
+      - kumod
+    environment:
+      API_KEYS: ${API_KEYS:?set API_KEYS}
+      ALLOWED_DOMAINS: ${ALLOWED_DOMAINS:-example.com}
+      KUMO_INJECT_URL: http://kumod:8000/api/inject/v1
+      DEFAULT_ENVELOPE_LOCAL: ${DEFAULT_ENVELOPE_LOCAL:-bounce}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost}
+      PUBLIC_IP: ${PUBLIC_IP:-}
+      KUMO_HELO_HOSTNAME: ${KUMO_HELO_HOSTNAME:-mail.localhost}
+      POLICY_DIR: /data/policy
+      DOMAINS_RUNTIME_PATH: /data/policy/domains.runtime.json
+      KUMOD_CONTAINER_NAME: kumod
+      DOCKER_SOCK: /var/run/docker.sock
+    volumes:
+      # Writable multi-domain registry + DKIM keys (shared with kumod mounts)
+      - ../policy:/data/policy
+      # So "Apply" can restart kumod after domain changes
+      - /var/run/docker.sock:/var/run/docker.sock
+    networks: [internal]
+    group_add:
+      # docker.sock group on Ubuntu is often 999 or docker gid — set at runtime if needed
+      - "0"
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: caddy
+    restart: unless-stopped
+    depends_on:
+      - api
+      - listmonk
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN:-localhost}
+      ACME_EMAIL: ${ACME_EMAIL:-admin@example.com}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks: [internal, edge]
+
+networks:
+  internal:
+    internal: false
+  edge: {}
+
+volumes:
+  listmonk-data:
+  listmonk-token:
+  kumo-spool:
+  kumo-logs:
+  caddy-data:
+  caddy-config:

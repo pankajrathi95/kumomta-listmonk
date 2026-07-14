@@ -1,0 +1,14 @@
+# Queue helper config — see assets/policy-extras/queue.lua
+
+scheduling_header = "X-Schedule"
+tenant_header = "X-Tenant"
+campaign_header = "X-Campaign"
+default_tenant = "default"
+
+[tenant.default]
+egress_pool = "default"
+
+[queue.default]
+max_age = "1 day"
+retry_interval = "5 minutes"
+max_retry_interval = "1 hour"

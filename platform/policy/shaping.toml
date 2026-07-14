@@ -1,0 +1,28 @@
+# Local shaping overrides for a new single-IP sender.
+# Keep conservative until Postmaster/SNDS look healthy.
+
+["*"]
+connection_limit = 5
+max_connection_rate = "20/m"
+max_message_rate = "60/m"
+max_deliveries_per_connection = 50
+
+["gmail.com"]
+max_message_rate = "20/m"
+connection_limit = 3
+
+["googlemail.com"]
+max_message_rate = "20/m"
+connection_limit = 3
+
+["outlook.com"]
+max_message_rate = "15/m"
+connection_limit = 2
+
+["hotmail.com"]
+max_message_rate = "15/m"
+connection_limit = 2
+
+["yahoo.com"]
+max_message_rate = "15/m"
+connection_limit = 2

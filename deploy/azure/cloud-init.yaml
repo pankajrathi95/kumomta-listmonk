@@ -1,0 +1,42 @@
+#cloud-config
+package_update: true
+package_upgrade: true
+
+packages:
+  - apt-transport-https
+  - ca-certificates
+  - curl
+  - gnupg
+  - lsb-release
+  - jq
+  - git
+  - ufw
+  - fail2ban
+  - openssl
+
+runcmd:
+  # Docker Engine
+  - |
+    install -m 0755 -d /etc/apt/keyrings
+    curl -fsSL https://download.docker.com/linux/ubuntu/gpg | gpg --dearmor -o /etc/apt/keyrings/docker.gpg
+    chmod a+r /etc/apt/keyrings/docker.gpg
+    echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo $VERSION_CODENAME) stable" > /etc/apt/sources.list.d/docker.list
+    apt-get update
+    apt-get install -y docker-ce docker-ce-cli containerd.io docker-compose-plugin
+    systemctl enable --now docker
+    usermod -aG docker kumoadmin || true
+
+  # Deploy directory
+  - mkdir -p /opt/kumo-send
+  - chown kumoadmin:kumoadmin /opt/kumo-send
+
+  # UFW basics (SSH/HTTP/HTTPS/SMTP)
+  - ufw default deny incoming
+  - ufw default allow outgoing
+  - ufw allow 22/tcp
+  - ufw allow 80/tcp
+  - ufw allow 443/tcp
+  - ufw allow 25/tcp
+  - ufw --force enable
+
+final_message: "kumo-send cloud-init done after $UPTIME seconds"

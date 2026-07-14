@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Kumo Send — Domains</title>
+  <style>
+    :root {
+      --bg: #0b1020;
+      --panel: #121a2f;
+      --panel2: #18223b;
+      --border: #2a3655;
+      --text: #e8eefc;
+      --muted: #9aabcc;
+      --accent: #6ea8fe;
+      --accent2: #3dd68c;
+      --danger: #ff6b7a;
+      --warn: #ffc857;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      --sans: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; min-height: 100vh;
+      font-family: var(--sans);
+      background: radial-gradient(1200px 600px at 10% -10%, #1a2a55 0%, transparent 50%),
+                  radial-gradient(900px 500px at 100% 0%, #14352a 0%, transparent 45%),
+                  var(--bg);
+      color: var(--text);
+    }
+    .wrap { max-width: 980px; margin: 0 auto; padding: 28px 18px 80px; }
+    header { display: flex; gap: 16px; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; margin-bottom: 22px; }
+    h1 { margin: 0 0 6px; font-size: 1.55rem; letter-spacing: -0.02em; }
+    .sub { color: var(--muted); font-size: 0.95rem; line-height: 1.45; max-width: 52ch; }
+    a { color: var(--accent); }
+    .card {
+      background: linear-gradient(180deg, var(--panel) 0%, var(--panel2) 100%);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 18px;
+      margin-bottom: 16px;
+      box-shadow: 0 10px 30px rgba(0,0,0,.25);
+    }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+    label { display: block; font-size: 0.8rem; color: var(--muted); margin-bottom: 6px; }
+    input, select, button, textarea {
+      font: inherit; border-radius: 10px; border: 1px solid var(--border);
+      background: #0d1426; color: var(--text); padding: 10px 12px;
+    }
+    input, textarea { width: 100%; }
+    button {
+      cursor: pointer; background: #274690; border-color: #3a5fbf;
+      font-weight: 600; white-space: nowrap;
+    }
+    button.primary { background: linear-gradient(180deg, #3d7cff, #2b5fd4); border-color: #5b8dff; }
+    button.good { background: linear-gradient(180deg, #2 thr, #1f9b5e); }
+    button.good { background: linear-gradient(180deg, #2ebf78, #1f9b5e); border-color: #3dd68c; }
+    button.danger { background: #5a2030; border-color: #a33; color: #ffd6db; }
+    button.ghost { background: transparent; }
+    button:disabled { opacity: .5; cursor: not-allowed; }
+    .pill {
+      display: inline-flex; align-items: center; gap: 6px;
+      border: 1px solid var(--border); border-radius: 999px;
+      padding: 4px 10px; font-size: 0.8rem; color: var(--muted);
+    }
+    .pill strong { color: var(--text); font-weight: 600; }
+    .domain {
+      border: 1px solid var(--border); border-radius: 12px;
+      padding: 14px; margin-top: 12px; background: rgba(0,0,0,.18);
+    }
+    .domain h3 { margin: 0 0 8px; font-size: 1.05rem; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+    .badge {
+      font-size: 0.72rem; text-transform: uppercase; letter-spacing: .04em;
+      padding: 3px 8px; border-radius: 999px; border: 1px solid var(--border); color: var(--warn);
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 0.86rem; margin-top: 8px; }
+    th, td { text-align: left; vertical-align: top; padding: 8px 6px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 600; font-size: 0.75rem; text-transform: uppercase; letter-spacing: .04em; }
+    code, .mono { font-family: var(--mono); font-size: 0.8rem; word-break: break-all; }
+    .val {
+      background: #0a1020; border: 1px solid var(--border); border-radius: 8px;
+      padding: 8px; max-height: 72px; overflow: auto;
+    }
+    .toast {
+      position: fixed; right: 16px; bottom: 16px; max-width: 360px;
+      background: #14233f; border: 1px solid var(--border); border-radius: 12px;
+      padding: 12px 14px; box-shadow: 0 8px 30px rgba(0,0,0,.35);
+      display: none; z-index: 50;
+    }
+    .toast.show { display: block; }
+    .toast.err { border-color: #a33; }
+    .toast.ok { border-color: #2ebf78; }
+    .login-box { max-width: 420px; margin: 12vh auto; }
+    .hidden { display: none !important; }
+    .help { color: var(--muted); font-size: 0.85rem; line-height: 1.45; }
+    .grow { flex: 1; min-width: 180px; }
+    .copy { font-size: 0.75rem; padding: 6px 8px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div id="loginView" class="login-box card">
+      <h1>Domain admin</h1>
+      <p class="sub">Configure sending domains for Kumo + listmonk (multi-domain). Use your API key to sign in.</p>
+      <label for="apiKey">API key</label>
+      <input id="apiKey" type="password" placeholder="re_live_…" autocomplete="current-password" />
+      <div class="row" style="margin-top:12px">
+        <button class="primary" id="loginBtn" type="button">Sign in</button>
+        <a class="help" href="/" style="margin-left:auto">← Listmonk UI</a>
+      </div>
+      <p class="help" style="margin-top:14px">Key is stored only in this browser (localStorage). Same key as <code>POST /emails</code>.</p>
+    </div>
+
+    <div id="appView" class="hidden">
+      <header>
+        <div>
+          <h1>Sending domains</h1>
+          <p class="sub">Add domains here, publish the DNS records, then Apply so Kumo loads DKIM. Listmonk campaigns can use any registered From domain.</p>
+        </div>
+        <div class="row">
+          <span class="pill">IP <strong id="pubIp">—</strong></span>
+          <span class="pill">HELO <strong id="helo">—</strong></span>
+          <button class="ghost" id="logoutBtn" type="button">Log out</button>
+        </div>
+      </header>
+
+      <div class="card">
+        <h2 style="margin:0 0 12px;font-size:1.05rem">Shared settings</h2>
+        <div class="row">
+          <div class="grow">
+            <label for="setIp">Public sending IP</label>
+            <input id="setIp" placeholder="20.x.x.x" />
+          </div>
+          <div class="grow">
+            <label for="setHelo">Shared EHLO / PTR hostname</label>
+            <input id="setHelo" placeholder="mail.example.com" />
+          </div>
+          <div style="align-self:flex-end">
+            <button id="saveSharedBtn" type="button">Save</button>
+          </div>
+        </div>
+        <p class="help" style="margin:10px 0 0">All domains share this IP. PTR/rDNS should match the HELO hostname once.</p>
+      </div>
+
+      <div class="card">
+        <h2 style="margin:0 0 12px;font-size:1.05rem">Add domain</h2>
+        <div class="row">
+          <div class="grow">
+            <label for="newDomain">Domain name</label>
+            <input id="newDomain" placeholder="example.com" />
+          </div>
+          <div style="align-self:flex-end">
+            <button class="primary" id="addBtn" type="button">Add domain</button>
+          </div>
+        </div>
+        <p class="help" style="margin:10px 0 0">Creates a DKIM key and allow-lists the domain for API + Kumo signing. Repeat for each brand/domain.</p>
+      </div>
+
+      <div class="card">
+        <div class="row" style="justify-content:space-between;margin-bottom:8px">
+          <h2 style="margin:0;font-size:1.05rem">Registered domains</h2>
+          <div class="row">
+            <button id="refreshBtn" type="button">Refresh</button>
+            <button class="good" id="applyBtn" type="button">Apply to Kumo</button>
+          </div>
+        </div>
+        <div id="domainList" class="help">Loading…</div>
+      </div>
+
+      <div class="card help">
+        <strong style="color:var(--text)">Workflow</strong>
+        <ol style="margin:8px 0 0;padding-left:18px">
+          <li>Add each sending domain above.</li>
+          <li>Copy SPF / DKIM / DMARC into your DNS provider.</li>
+          <li>Click <strong>Apply to Kumo</strong> so signing keys load.</li>
+          <li>In <a href="/admin/">listmonk</a>, set campaign From to <span class="mono">name@yourdomain.com</span>.</li>
+          <li>Or send via API <span class="mono">POST /emails</span> with that From domain.</li>
+        </ol>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const toast = (msg, ok=true) => {
+      const el = $("toast");
+      el.textContent = msg;
+      el.className = "toast show " + (ok ? "ok" : "err");
+      setTimeout(() => el.classList.remove("show"), 4200);
+    };
+    const key = () => localStorage.getItem("kumo_api_key") || "";
+    const headers = () => ({
+      "Authorization": "Bearer " + key(),
+      "Content-Type": "application/json",
+      "Accept": "application/json",
+    });
+
+    async function api(path, opts={}) {
+      const res = await fetch(path, {
+        ...opts,
+        headers: { ...headers(), ...(opts.headers || {}) },
+      });
+      let body = null;
+      const text = await res.text();
+      try { body = text ? JSON.parse(text) : null; } catch { body = { message: text }; }
+      if (!res.ok) {
+        const msg = (body && (body.detail?.message || body.detail || body.message)) || res.statusText;
+        throw new Error(typeof msg === "string" ? msg : JSON.stringify(msg));
+      }
+      return body;
+    }
+
+    function showApp(show) {
+      $("loginView").classList.toggle("hidden", show);
+      $("appView").classList.toggle("hidden", !show);
+    }
+
+    function copyText(text) {
+      navigator.clipboard.writeText(text).then(() => toast("Copied")).catch(() => toast("Copy failed", false));
+    }
+
+    function renderDomains(data) {
+      $("pubIp").textContent = data.public_ip || "—";
+      $("helo").textContent = data.helo_hostname || "—";
+      $("setIp").value = data.public_ip || "";
+      $("setHelo").value = data.helo_hostname || "";
+      const list = $("domainList");
+      const domains = data.domains || [];
+      if (!domains.length) {
+        list.innerHTML = "No domains yet. Add your first sending domain above.";
+        return;
+      }
+      list.innerHTML = domains.map(d => {
+        const rows = (d.records || []).map(r => `
+          <tr>
+            <td>${r.record}<div class="mono" style="color:var(--muted)">${r.type}</div></td>
+            <td class="mono">${r.name || ""}</td>
+            <td>
+              <div class="val mono">${escapeHtml(r.value || "")}</div>
+              <button class="copy" type="button" data-copy="${escapeAttr(r.value || "")}">Copy value</button>
+            </td>
+            <td>${r.status || ""}</td>
+          </tr>`).join("");
+        return `
+          <div class="domain" data-domain="${escapeAttr(d.name)}">
+            <h3>
+              <span>${escapeHtml(d.name)}</span>
+              <span class="badge">${escapeHtml(d.status || "pending_dns")}</span>
+              <span style="flex:1"></span>
+              <button class="danger" type="button" data-del="${escapeAttr(d.name)}">Remove</button>
+            </h3>
+            <table>
+              <thead><tr><th>Record</th><th>Name</th><th>Value</th><th>Status</th></tr></thead>
+              <tbody>${rows}</tbody>
+            </table>
+          </div>`;
+      }).join("");
+
+      list.querySelectorAll("[data-copy]").forEach(btn => {
+        btn.addEventListener("click", () => copyText(btn.getAttribute("data-copy")));
+      });
+      list.querySelectorAll("[data-del]").forEach(btn => {
+        btn.addEventListener("click", async () => {
+          const name = btn.getAttribute("data-del");
+          if (!confirm("Remove domain " + name + " from allow-list? (DKIM key kept on disk)")) return;
+          try {
+            await api("/domains/" + encodeURIComponent(name), { method: "DELETE" });
+            toast("Removed " + name);
+            await refresh();
+          } catch (e) { toast(e.message, false); }
+        });
+      });
+    }
+
+    function escapeHtml(s) {
+      return String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
+    }
+    function escapeAttr(s) {
+      return escapeHtml(s).replace(/`/g, "&#96;");
+    }
+
+    async function refresh() {
+      const data = await api("/domains?detail=1");
+      renderDomains(data);
+    }
+
+    $("loginBtn").onclick = async () => {
+      const k = $("apiKey").value.trim();
+      if (!k) return toast("Enter API key", false);
+      localStorage.setItem("kumo_api_key", k);
+      try {
+        await refresh();
+        showApp(true);
+        toast("Signed in");
+      } catch (e) {
+        localStorage.removeItem("kumo_api_key");
+        toast(e.message || "Auth failed", false);
+      }
+    };
+    $("logoutBtn").onclick = () => {
+      localStorage.removeItem("kumo_api_key");
+      showApp(false);
+    };
+    $("refreshBtn").onclick = async () => {
+      try { await refresh(); toast("Refreshed"); } catch (e) { toast(e.message, false); }
+    };
+    $("addBtn").onclick = async () => {
+      const name = $("newDomain").value.trim();
+      if (!name) return toast("Enter a domain", false);
+      try {
+        const d = await api("/domains", { method: "POST", body: JSON.stringify({ name }) });
+        $("newDomain").value = "";
+        toast((d.created === false ? "Updated " : "Added ") + d.name);
+        await refresh();
+      } catch (e) { toast(e.message, false); }
+    };
+    $("saveSharedBtn").onclick = async () => {
+      try {
+        await api("/domains/settings", {
+          method: "PUT",
+          body: JSON.stringify({
+            public_ip: $("setIp").value.trim(),
+            helo_hostname: $("setHelo").value.trim(),
+          }),
+        });
+        toast("Shared settings saved");
+        await refresh();
+      } catch (e) { toast(e.message, false); }
+    };
+    $("applyBtn").onclick = async () => {
+      try {
+        const r = await api("/domains/apply", { method: "POST", body: "{}" });
+        const msg = r.restart?.restarted
+          ? "Synced + restarted Kumo"
+          : ("Synced. Restart: " + (r.restart?.message || "manual kumod restart may be needed"));
+        toast(msg, !!r.restart?.restarted || r.synced);
+        await refresh();
+      } catch (e) { toast(e.message, false); }
+    };
+
+    // boot
+    if (key()) {
+      refresh().then(() => showApp(true)).catch(() => {
+        localStorage.removeItem("kumo_api_key");
+        showApp(false);
+      });
+    }
+    $("apiKey").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") $("loginBtn").click();
+    });
+    $("newDomain").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") $("addBtn").click();
+    });
+  </script>
+</body>
+</html>

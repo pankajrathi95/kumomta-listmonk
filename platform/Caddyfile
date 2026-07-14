@@ -1,0 +1,33 @@
+{
+  email {$ACME_EMAIL}
+  auto_https disable_redirects
+}
+
+# Single public entry for the product (host maps this to 18000)
+:80 {
+  encode gzip
+
+  # --- SaaS API (backend) ---
+  @api path /healthz /docs /docs/* /openapi.json /v1/* /emails /emails/* /api/emails /api/emails/*
+  handle @api {
+    reverse_proxy api:8080
+  }
+
+  # --- listmonk campaigns (not the Next.js app) ---
+  # listmonk's admin lives at /admin on the listmonk process itself
+  @campaigns path /admin /admin/* /public/* /subscription/* /link/* /campaign/* /archive/*
+  handle @campaigns {
+    reverse_proxy listmonk:9000
+  }
+
+  # listmonk's own JSON API (subscribers, campaigns) — must not hit SaaS /v1
+  @listmonk_api path /api/lists* /api/subscribers* /api/campaigns* /api/templates* /api/media* /api/settings* /api/bounce* /api/import* /api/export* /api/dashboard* /api/lang* /api/logs* /api/maintenance* /api/users* /api/roles* /api/profile* /api/logout* /api/config* /api/health*
+  handle @listmonk_api {
+    reverse_proxy listmonk:9000
+  }
+
+  # --- Next.js agency dashboard (everything else) ---
+  handle {
+    reverse_proxy web:3000
+  }
+}

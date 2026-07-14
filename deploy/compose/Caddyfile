@@ -1,0 +1,72 @@
+{
+  email {$ACME_EMAIL}
+  auto_https disable_redirects
+}
+
+:80 {
+  encode gzip
+
+  # Domain admin UI + Resend-like send API
+  handle /healthz {
+    reverse_proxy api:8080
+  }
+  handle /docs* {
+    reverse_proxy api:8080
+  }
+  handle /openapi.json {
+    reverse_proxy api:8080
+  }
+  handle /emails* {
+    reverse_proxy api:8080
+  }
+  handle /manage* {
+    reverse_proxy api:8080
+  }
+  handle /domains {
+    reverse_proxy api:8080
+  }
+  handle /domains/* {
+    reverse_proxy api:8080
+  }
+  handle_path /send/* {
+    reverse_proxy api:8080
+  }
+
+  # Listmonk campaigns / subscribers UI
+  handle {
+    reverse_proxy listmonk:9000
+  }
+}
+
+{$DOMAIN} {
+  encode gzip
+
+  handle /healthz {
+    reverse_proxy api:8080
+  }
+  handle /docs* {
+    reverse_proxy api:8080
+  }
+  handle /openapi.json {
+    reverse_proxy api:8080
+  }
+  handle /emails* {
+    reverse_proxy api:8080
+  }
+  handle /manage* {
+    reverse_proxy api:8080
+  }
+  handle /domains {
+    reverse_proxy api:8080
+  }
+  handle /domains/* {
+    reverse_proxy api:8080
+  }
+  handle_path /send/* {
+    reverse_proxy api:8080
+  }
+
+  handle {
+    reverse_proxy listmonk:9000
+  }
+}

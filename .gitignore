@@ -26,3 +26,21 @@ dhat-heap.json
 **/*.deb
 **/*.rpm
 /__pycache__/
+
+# kumo-send deploy secrets
+deploy/.env
+deploy/.azure-state.env
+deploy/policy/dkim/*.key
+deploy/policy/dkim/*.pub
+deploy/.credentials.txt
+
+# platform SaaS secrets / local state
+platform/.env
+platform/.env.*
+!platform/.env.example
+platform/policy/.bootstrap_api_key
+platform/policy/dkim/*.key
+platform/policy/dkim/*.pub
+platform/**/*.bak
+deploy/**/*.bak
+**/.DS_Store

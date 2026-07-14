@@ -1,0 +1,199 @@
+# Kumo Agency SaaS — full product stack (single-tenant box)
+# Usage:
+#   cd platform && cp .env.example .env && docker compose up -d --build
+# Single entry (Caddy): http://localhost:18000
+#   /            → Agency dashboard (Next.js)
+#   /admin       → listmonk campaigns
+#   /v1, /emails → SaaS API
+#   /docs        → OpenAPI
+
+name: kumo-agency
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: saas
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-saas}
+      POSTGRES_DB: kumo_saas
+    volumes:
+      - saas-pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U saas -d kumo_saas"]
+      interval: 3s
+      timeout: 5s
+      retries: 30
+    networks: [internal]
+
+  redis:
+    image: redis:7-alpine
+    networks: [internal]
+
+  listmonk-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: listmonk
+      POSTGRES_PASSWORD: ${LISTMONK_DB_PASSWORD:-listmonk}
+      POSTGRES_DB: listmonk
+    volumes:
+      - listmonk-pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U listmonk -d listmonk"]
+      interval: 3s
+      timeout: 5s
+      retries: 30
+    networks: [internal]
+
+  listmonk:
+    image: listmonk/listmonk:latest
+    depends_on:
+      listmonk-db:
+        condition: service_healthy
+    environment:
+      LISTMONK_app__address: "0.0.0.0:9000"
+      LISTMONK_app__root_url: ${LISTMONK_ROOT_URL:-http://localhost:9000}
+      LISTMONK_db__host: listmonk-db
+      LISTMONK_db__port: 5432
+      LISTMONK_db__user: listmonk
+      LISTMONK_db__password: ${LISTMONK_DB_PASSWORD:-listmonk}
+      LISTMONK_db__database: listmonk
+      LISTMONK_db__ssl_mode: disable
+      LISTMONK_ADMIN_USER: ${LISTMONK_ADMIN_USER:-admin}
+      LISTMONK_ADMIN_PASSWORD: ${LISTMONK_ADMIN_PASSWORD:-ChangeMeListmonk!}
+      LISTMONK_ADMIN_API_USER: kumo
+      TZ: UTC
+    command:
+      - sh
+      - -c
+      - |
+        set -e
+        mkdir -p /shared-token
+        ./listmonk --config="" --upgrade --yes 2>/tmp/upgrade.log || true
+        if [ ! -s /shared-token/api_token.txt ]; then
+          ./listmonk --install --yes --config="" 2>/tmp/install.log || true
+          grep -oE 'LISTMONK_ADMIN_API_TOKEN=[^[:space:]]+' /tmp/install.log | head -1 | cut -d= -f2 | tr -d '"' > /shared-token/api_token.txt || true
+        fi
+        exec ./listmonk --config=""
+    # No host port — only reachable via Caddy /admin
+    volumes:
+      - listmonk-token:/shared-token
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:9000/ || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    networks: [internal]
+
+  kumod:
+    image: ${KUMO_IMAGE:-ghcr.io/kumocorp/kumomta:main}
+    hostname: ${KUMO_HELO_HOSTNAME:-mail.localhost}
+    depends_on:
+      listmonk:
+        condition: service_healthy
+    environment:
+      LISTMONK_URL: http://listmonk:9000
+      LISTMONK_API_USER: kumo
+      LISTMONK_API_TOKEN: ${LISTMONK_API_TOKEN:-placeholder}
+      KUMO_HELO_HOSTNAME: ${KUMO_HELO_HOSTNAME:-mail.localhost}
+      KUMO_PUBLIC_IP: ${PUBLIC_IP:-}
+      HOSTNAME: ${KUMO_HELO_HOSTNAME:-mail.localhost}
+    ports:
+      - "2525:2525"
+    volumes:
+      - ./policy/init.lua:/opt/kumomta/etc/policy/init.lua:ro
+      - ./policy/shaping.toml:/opt/kumomta/etc/policy/shaping.toml:ro
+      - ./policy/sources.toml:/opt/kumomta/etc/policy/sources.toml:ro
+      - ./policy/queues.toml:/opt/kumomta/etc/policy/queues.toml:ro
+      - ./policy/listener_domains.toml:/opt/kumomta/etc/policy/listener_domains.toml
+      - ./policy/dkim_data.toml:/opt/kumomta/etc/policy/dkim_data.toml
+      - ./policy/dkim:/opt/kumomta/etc/dkim
+      - ./assets/policy-extras/listmonk.lua:/opt/kumomta/share/policy-extras/listmonk.lua:ro
+      - listmonk-token:/listmonk-token:ro
+      - kumo-spool:/var/spool/kumomta
+      - kumo-logs:/var/log/kumomta
+    networks: [internal]
+
+  api:
+    build: ./api
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+      kumod:
+        condition: service_started
+    environment:
+      DATABASE_URL: postgresql+psycopg2://saas:${POSTGRES_PASSWORD:-saas}@db:5432/kumo_saas
+      REDIS_URL: redis://redis:6379/0
+      SECRET_KEY: ${SECRET_KEY:-dev-secret-change-me-to-a-long-random-string}
+      APP_URL: ${APP_URL:-http://localhost:18000}
+      API_URL: ${API_URL:-http://localhost:18000}
+      KUMO_INJECT_URL: http://kumod:8000/api/inject/v1
+      PUBLIC_IP: ${PUBLIC_IP:-}
+      KUMO_HELO_HOSTNAME: ${KUMO_HELO_HOSTNAME:-mail.localhost}
+      POLICY_DIR: /data/policy
+      LISTMONK_PUBLIC_URL: ${LISTMONK_PUBLIC_URL:-http://localhost:18000/admin}
+      BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL:-admin@agency.local}
+      BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-ChangeMeNow!123}
+      BOOTSTRAP_ORG_NAME: ${BOOTSTRAP_ORG_NAME:-Demo Agency}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000,http://localhost}
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+    # No host port — only via Caddy (/v1, /emails, /docs)
+    volumes:
+      - ./policy:/data/policy
+    networks: [internal]
+
+  worker:
+    build: ./api
+    command: ["python", "-m", "app.worker"]
+    depends_on:
+      - api
+      - redis
+    environment:
+      DATABASE_URL: postgresql+psycopg2://saas:${POSTGRES_PASSWORD:-saas}@db:5432/kumo_saas
+      REDIS_URL: redis://redis:6379/0
+      PUBLIC_IP: ${PUBLIC_IP:-}
+      KUMO_HELO_HOSTNAME: ${KUMO_HELO_HOSTNAME:-mail.localhost}
+      POLICY_DIR: /data/policy
+    volumes:
+      - ./policy:/data/policy
+    networks: [internal]
+
+  web:
+    build:
+      context: ./web
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:18000}
+    environment:
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:18000}
+      NEXT_PUBLIC_LISTMONK_URL: ${LISTMONK_PUBLIC_URL:-http://localhost:18000/admin}
+    # No host port — only via Caddy (/, /dashboard, …)
+    depends_on:
+      - api
+    networks: [internal]
+
+  caddy:
+    image: caddy:2-alpine
+    depends_on: [web, api, listmonk]
+    ports:
+      - "18000:80"
+      - "18443:443"
+    environment:
+      DOMAIN: ${DOMAIN:-localhost}
+      ACME_EMAIL: ${ACME_EMAIL:-admin@example.com}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+    networks: [internal]
+
+networks:
+  internal:
+
+volumes:
+  saas-pg:
+  listmonk-pg:
+  listmonk-token:
+  kumo-spool:
+  kumo-logs:
+  caddy-data:
